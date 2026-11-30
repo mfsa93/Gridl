@@ -787,9 +787,12 @@ html.vibrant .sidebar-card, html.vibrant .explorer, html.vibrant .details-panel 
 .tree-toggle svg { color: var(--label-3) !important; }
 .tree-root { font-weight: 600; }
 .depth-0 { padding-left: 4px; }
-.depth-1 { padding-left: 18px; }
-.depth-2 { padding-left: 32px; }
-.depth-3 { padding-left: 46px; }
+.depth-1 { padding-left: calc(18px + var(--nest, 0px)); }
+.depth-2 { padding-left: calc(32px + var(--nest, 0px)); }
+.depth-3 { padding-left: calc(46px + var(--nest, 0px)); }
+/* A partitioned table's chevron hangs in the indent (14px toggle + 4px gap), so its icon lines up with plain tables. */
+.depth-1.partitioned { padding-left: var(--nest, 0px); }
+.depth-3.partitioned { padding-left: calc(46px - 18px + var(--nest, 0px)); }
 .schema-row { gap: 4px; }
 .schema-name { display: flex; flex: 1; min-width: 0; padding: 0; color: inherit; background: transparent; font-size: 13px; text-align: left; }
 .schema-name span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

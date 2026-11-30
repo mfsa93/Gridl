@@ -5,7 +5,7 @@ import { describeError, isConnectionLost } from "../lib/errors";
 import { formatNumber, t } from "../lib/i18n";
 import { exportRows, sqlLiteral, toTsv } from "../workspace/export";
 import { nextSort, orderClause, whereClause, type TableFilter } from "../workspace/filters";
-import { describeTabChanges, pageStatus, primaryKeyList, rowEstimateSql, viewKey, withTable } from "../workspace/model";
+import { describeTabChanges, pageStatus, partitionTree, primaryKeyList, rowEstimateSql, viewKey, withTable, type TableNode } from "../workspace/model";
 
 const column = (name: string, primaryKey = false): ColumnDefinition => ({ name, dataType: "text", nullable: !primaryKey, primaryKey, defaultValue: null, options: [] });
 const filter = (op: TableFilter["op"], value = "", name = "name"): TableFilter => ({ id: "1", column: name, op, value, enabled: true });
@@ -123,8 +123,33 @@ describe("withTable", () => {
     expect(next.map((item) => item.name)).toEqual(["a", "b", "c", "c_x"]);
   });
 
+  it("keeps a partitioned table's partitions, which also name it as parent", () => {
+    const catalog = [table("events"), table("events_2026_01", { parent: "events" }), index("events_x", "events")];
+    const next = withTable(catalog, table("events"), []);
+    expect(next.map((item) => item.name)).toEqual(["events", "events_2026_01"]);
+  });
+
   it("keeps a view's definition, which a description leaves out", () => {
     const view = table("v", { kind: "view", definition: "select 1" });
     expect(withTable([view], { ...view, definition: null }, [])[0].definition).toBe("select 1");
+  });
+});
+
+describe("partitionTree", () => {
+  const table = (name: string, parent?: string, schema = "public"): TableSchema => ({ schema, name, kind: "table", columns: [], definition: null, parent });
+  const shape = (nodes: TableNode[]): unknown[] => nodes.map((node) => (node.children.length ? [node.table.name, shape(node.children)] : node.table.name));
+
+  it("nests partitions, and sub-partitions, under the table they belong to", () => {
+    const tables = [table("audit"), table("events"), table("events_2026", "events"), table("events_2026_01", "events_2026"), table("events_old", "events"), table("users")];
+    expect(shape(partitionTree(tables))).toEqual(["audit", ["events", [["events_2026", ["events_2026_01"]], "events_old"]], "users"]);
+  });
+
+  it("keeps a partition at the top when its table is not listed", () => {
+    expect(shape(partitionTree([table("orphan", "gone"), table("events_1", "events", "other"), table("events")]))).toEqual(["orphan", "events_1", "events"]);
+  });
+
+  it("keeps the tables above a partition that matches", () => {
+    const tables = [table("audit"), table("events"), table("events_2026_01", "events"), table("events_2026_02", "events")];
+    expect(shape(partitionTree(tables, (item) => item.name.includes("_01")))).toEqual([["events", ["events_2026_01"]]]);
   });
 });
