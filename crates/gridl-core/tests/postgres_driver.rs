@@ -726,3 +726,37 @@ async fn postgres_reads_one_tables_indexes_and_triggers() {
     run(&driver, &id, "DROP TABLE gt_item, gt_other").await;
     driver.disconnect(&id).await.expect("disconnect");
 }
+
+#[tokio::test]
+async fn postgres_partitions_name_their_partitioned_table() {
+    let Some(target) = target() else { return };
+    let (driver, id) = open(&target, "pg-partitions", false).await;
+    run(&driver, &id, "DROP TABLE IF EXISTS gridl_events").await;
+    for sql in [
+        "CREATE TABLE gridl_events (id integer, at date) PARTITION BY RANGE (at)",
+        "CREATE TABLE gridl_events_2026 PARTITION OF gridl_events
+           FOR VALUES FROM ('2026-01-01') TO ('2027-01-01') PARTITION BY RANGE (at)",
+        "CREATE TABLE gridl_events_2026_01 PARTITION OF gridl_events_2026
+           FOR VALUES FROM ('2026-01-01') TO ('2026-02-01')",
+    ] {
+        run(&driver, &id, sql).await;
+    }
+    let tables = driver.introspect(&id).await.expect("introspect");
+    let parent_of = |name: &str| {
+        let table = tables.iter().find(|table| table.name == name).expect(name);
+        assert_eq!(table.kind, RelationKind::Table);
+        table.parent.clone()
+    };
+    assert_eq!(parent_of("gridl_events"), None);
+    assert_eq!(parent_of("gridl_events_2026").as_deref(), Some("gridl_events"));
+    assert_eq!(parent_of("gridl_events_2026_01").as_deref(), Some("gridl_events_2026"));
+    let relation = RelationRef {
+        schema: Some("public".into()),
+        name: "gridl_events_2026_01".into(),
+        kind: RelationKind::Table,
+    };
+    let described = driver.describe_relation(&id, &relation).await.expect("describe");
+    assert_eq!(described.parent.as_deref(), Some("gridl_events_2026"));
+    run(&driver, &id, "DROP TABLE gridl_events").await;
+    driver.disconnect(&id).await.expect("disconnect");
+}

@@ -326,7 +326,8 @@ pub struct TableSchema {
     /// Result type of a function, such as `numeric` or `TABLE(id integer)`.
     #[serde(default)]
     pub returns: Option<String>,
-    /// The table an index or trigger belongs to, in the same schema.
+    /// The table an index or trigger belongs to, or the partitioned table of a
+    /// partition, in the same schema.
     #[serde(default)]
     pub parent: Option<String>,
 }

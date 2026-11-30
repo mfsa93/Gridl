@@ -1,7 +1,7 @@
 import { engineSpec } from "./engines";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { ArchiveRestore, ArrowLeft, Bookmark, Braces, CircleStop, FileCode, GitCompareArrows, Link2, Network, Route, Undo2, Database, Eye, FastForward, Folder, PanelLeft, Pencil, Play, Plus, Search, TerminalSquare, Trash2, Upload, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { commandTag, splitStatements, withoutComments } from "./editor/activeSql";
 import { SqlDefinition } from "./editor/SqlDefinition";
 import { SqlEditor, type SqlEditorHandle } from "./editor/SqlEditor";
@@ -40,9 +40,9 @@ import { hideSplash } from "./splash";
 import { ConnectionSwitcher } from "./workspace/ConnectionSwitcher";
 import { SchemaPicker } from "./workspace/SchemaPicker";
 import { StructureEditor } from "./workspace/StructureEditor";
-import { isSqlTab, kindLabel, largeTableRows, nextSqlTabId, pageSizes, pageStatus, rowEstimateSql, sqlTabId, sqlTabNumber, countValue, clonePending, pendingEmpty, viewKey, viewLabel, primaryKeyList, emptyView, tableTabId, showsRows, objectGroups, schemaMap, describeTabChanges, pendingSummary, pastedRow, isHeaderRow, mergeColumns, structureKey, sameDisplayedRow, fieldsFromValues, fieldsFromDraft, namesFromTables, keepDefinition, withTable, scriptResultLabel, scriptWriteSummary, type ScriptResult, type TableQuery, type TablePage, type TabView, type TableTab, type PendingChanges, type PageStash, type UndoEntry, type WorkspaceDialog } from "./workspace/model";
+import { isSqlTab, kindLabel, largeTableRows, nextSqlTabId, pageSizes, pageStatus, rowEstimateSql, sqlTabId, sqlTabNumber, countValue, clonePending, pendingEmpty, viewKey, viewLabel, primaryKeyList, emptyView, tableTabId, showsRows, objectGroups, schemaMap, describeTabChanges, pendingSummary, pastedRow, isHeaderRow, mergeColumns, structureKey, sameDisplayedRow, fieldsFromValues, fieldsFromDraft, namesFromTables, keepDefinition, withTable, partitionTree, type TableNode, scriptResultLabel, scriptWriteSummary, type ScriptResult, type TableQuery, type TablePage, type TabView, type TableTab, type PendingChanges, type PageStash, type UndoEntry, type WorkspaceDialog } from "./workspace/model";
 import { sessionKey, workspaceTabs, readSession, writeSession, readSchemaView, writeSchemaView, matchTabs, readPaneWidth, readResultsHeight, clampResults, clampPane, paneLimit } from "./workspace/session";
-import { PaneSplitter, TablePager, TreeBranch, ObjectIcon, TableLeaf } from "./workspace/chrome";
+import { PaneSplitter, TablePager, TreeBranch, ObjectIcon, TableLeaf, PartitionedLeaf } from "./workspace/chrome";
 
 const emptyCatalog: ConnectionCatalog = { groups: [], profiles: [] };
 /** Stable empties so the grid does not repaint because of a fresh `[]`. */
@@ -1531,7 +1531,8 @@ export function App() {
   const schemaCounts = useMemo(() => {
     const counts: Record<string, number> = {};
     for (const table of tables) {
-      if (table.schema && table.kind === "table") counts[table.schema] = (counts[table.schema] ?? 0) + 1;
+      // A partition is counted with its partitioned table, as the tree shows it.
+      if (table.schema && table.kind === "table" && !table.parent) counts[table.schema] = (counts[table.schema] ?? 0) + 1;
     }
     return counts;
   }, [tables]);
@@ -1542,10 +1543,8 @@ export function App() {
   };
   /** Searching looks through every schema, so a match in another one is never hidden. */
   const schemaTree = engineInfo.structure.schemas && (allSchemas || Boolean(needle));
-  const searched = tables.filter((table) => {
-    if (!needle) return true;
-    return table.name.toLowerCase().includes(needle) || (table.schema ?? "").toLowerCase().includes(needle);
-  });
+  const matches = (table: TableSchema) => !needle || table.name.toLowerCase().includes(needle) || (table.schema ?? "").toLowerCase().includes(needle);
+  const searched = tables.filter(matches);
   const branchOpen = (key: string, fallback: boolean) => {
     if (key in expanded) return expanded[key];
     if (needle) return true;
@@ -1556,9 +1555,32 @@ export function App() {
   };
 
   const renderGroups = (schema: string | null, groupDepth: string, leafDepth: string) => {
-    const owned = searched.filter((table) => (engineInfo.structure.schemas ? table.schema === schema : true));
+    const inSchema = (table: TableSchema) => (engineInfo.structure.schemas ? table.schema === schema : true);
+    const owned = searched.filter(inSchema);
     const tableKey = `tables:${schema ?? "main"}`;
-    const tableRows = owned.filter((table) => table.kind === "table");
+    // Built from every table, not just the matches, so a matching partition keeps its partitioned table.
+    const tableRows = partitionTree(tables.filter((table) => table.kind === "table" && inSchema(table)), matches);
+    const renderTable = (node: TableNode, nest: number): ReactNode => {
+      const { table } = node;
+      if (node.children.length === 0) {
+        return <TableLeaf key={`${table.schema ?? ""}:${table.name}`} className={leafDepth} nest={nest} table={table} selected={selectedTable} onOpen={openTable} />;
+      }
+      const key = `partitions:${table.schema ?? "main"}:${table.name}`;
+      return (
+        <PartitionedLeaf
+          key={`${table.schema ?? ""}:${table.name}`}
+          className={leafDepth}
+          nest={nest}
+          table={table}
+          selected={selectedTable}
+          open={branchOpen(key, false)}
+          onToggle={() => toggleBranch(key, false)}
+          onOpen={openTable}
+        >
+          {node.children.map((child) => renderTable(child, nest + 1))}
+        </PartitionedLeaf>
+      );
+    };
     return (
       <>
         {!needle || tableRows.length > 0 ? (
@@ -1583,9 +1605,7 @@ export function App() {
               </button>
             }
           >
-            {tableRows.map((table) => (
-              <TableLeaf key={`${table.schema ?? ""}:${table.name}`} className={leafDepth} table={table} selected={selectedTable} onOpen={openTable} />
-            ))}
+            {tableRows.map((node) => renderTable(node, 0))}
           </TreeBranch>
         ) : null}
         {objectGroups.map((group) => {

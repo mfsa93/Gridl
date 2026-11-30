@@ -361,7 +361,9 @@ export function keepDefinition(fresh: TableSchema, known: TableSchema | undefine
  */
 export function withTable(catalog: TableSchema[], fresh: TableSchema, attached: TableSchema[]): TableSchema[] {
   const id = tableTabId(fresh);
-  const hangsFromIt = (item: TableSchema) => item.parent === fresh.name && (item.schema ?? null) === (fresh.schema ?? null);
+  // Partitions also name their table in `parent`, but they are tables of their own and stay.
+  const hangsFromIt = (item: TableSchema) =>
+    (item.kind === "index" || item.kind === "trigger") && item.parent === fresh.name && (item.schema ?? null) === (fresh.schema ?? null);
   const known = catalog.find((item) => tableTabId(item) === id);
   let next = catalog.filter((item) => !hangsFromIt(item));
   if (known) {
@@ -371,4 +373,32 @@ export function withTable(catalog: TableSchema[], fresh: TableSchema, attached: 
     next = at < 0 ? [...next, fresh] : [...next.slice(0, at), fresh, ...next.slice(at)];
   }
   return [...next, ...attached];
+}
+
+/** A table in the sidebar with its partitions, which may be partitioned in turn. */
+export type TableNode = { table: TableSchema; children: TableNode[] };
+
+/**
+ * `tables` as a tree: each partition under the partitioned table it names in
+ * `parent`, and every other table at the top, in catalog order. A table
+ * stays when `keep` accepts it or one of its partitions, so a search that
+ * matches a partition still shows the tables above it.
+ */
+export function partitionTree(tables: TableSchema[], keep: (table: TableSchema) => boolean = () => true): TableNode[] {
+  const key = (schema: string | null | undefined, name: string) => `${schema ?? ""}\u0000${name}`;
+  const nodes = new Map<string, TableNode>();
+  for (const table of tables) nodes.set(key(table.schema, table.name), { table, children: [] });
+  const roots: TableNode[] = [];
+  for (const node of nodes.values()) {
+    const { parent, schema } = node.table;
+    const owner = parent ? nodes.get(key(schema, parent)) : undefined;
+    if (owner && owner !== node) owner.children.push(node);
+    else roots.push(node);
+  }
+  const prune = (list: TableNode[]): TableNode[] =>
+    list.flatMap((node) => {
+      const children = prune(node.children);
+      return children.length > 0 || keep(node.table) ? [{ table: node.table, children }] : [];
+    });
+  return prune(roots);
 }
