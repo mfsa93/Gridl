@@ -58,7 +58,7 @@ export type TableSchema = {
   definition: string | null;
   /** Result type of a function, such as `numeric` or `TABLE(id integer)`. */
   returns?: string | null;
-  /** The table an index or trigger belongs to, in the same schema. */
+  /** The table an index or trigger belongs to, or the partitioned table of a partition, in the same schema. */
   parent?: string | null;
 };
 

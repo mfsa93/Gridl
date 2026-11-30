@@ -69,6 +69,10 @@ pub(super) async fn describe(
             .fetch_all(pool)
             .await
             .map_err(db_err)?;
+    let parent = match rows.first() {
+        Some(row) => get(row, "parent_table")?,
+        None => None,
+    };
     Ok(TableSchema {
         schema: Some(schema.to_owned()),
         name: relation.name.clone(),
@@ -79,7 +83,7 @@ pub(super) async fn describe(
             .collect::<Result<_, _>>()?,
         definition: None,
         returns: None,
-        parent: None,
+        parent,
     })
 }
 
@@ -97,6 +101,7 @@ pub(super) async fn tables(pool: &PgPool) -> Result<(Vec<TableSchema>, EnumLabel
         let schema: String = get(row, "table_schema")?;
         let name: String = get(row, "table_name")?;
         let kind = relation_kind(&get::<String>(row, "table_type")?);
+        let parent: Option<String> = get(row, "parent_table")?;
         let column = column_from_row(row, &keys, &enums)?;
         push_column(&mut tables, Some(&schema), &name, column, || TableSchema {
             schema: Some(schema.clone()),
@@ -105,7 +110,7 @@ pub(super) async fn tables(pool: &PgPool) -> Result<(Vec<TableSchema>, EnumLabel
             columns: Vec::new(),
             definition: None,
             returns: None,
-            parent: None,
+            parent,
         });
     }
     Ok((tables, enums))
@@ -140,8 +145,8 @@ async fn primary_keys(pool: &PgPool, only: Option<(&str, &str)>) -> Result<Prima
 
 /// Every column of the tables, views, materialized views and foreign tables
 /// the user can reach, in the shape `column_from_row` reads. Materialized
-/// views are missing from information_schema.columns. Callers append filters
-/// and an ORDER BY.
+/// views are missing from information_schema.columns. `parent_table` names
+/// the partitioned table of a partition. Callers append filters and an ORDER BY.
 const COLUMNS: &str = "SELECT n.nspname AS table_schema, c.relname AS table_name,
         CASE c.relkind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW' WHEN 'f' THEN 'FOREIGN'
             ELSE 'BASE TABLE' END AS table_type,
@@ -149,9 +154,13 @@ const COLUMNS: &str = "SELECT n.nspname AS table_schema, c.relname AS table_name
         pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type,
         un.nspname AS udt_schema, ut.typname AS udt_name,
         CASE WHEN a.attnotnull OR (t.typtype = 'd' AND t.typnotnull) THEN 'NO' ELSE 'YES' END AS is_nullable,
-        CASE WHEN a.attgenerated = '' THEN pg_catalog.pg_get_expr(ad.adbin, ad.adrelid) END AS column_default
+        CASE WHEN a.attgenerated = '' THEN pg_catalog.pg_get_expr(ad.adbin, ad.adrelid) END AS column_default,
+        pc.relname AS parent_table
      FROM pg_catalog.pg_class c
      JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+     -- The partitioned table a partition belongs to, when both share a schema.
+     LEFT JOIN pg_catalog.pg_inherits inh ON c.relispartition AND inh.inhrelid = c.oid
+     LEFT JOIN pg_catalog.pg_class pc ON pc.oid = inh.inhparent AND pc.relnamespace = c.relnamespace
      JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
      JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
      -- information_schema names a domain column by its base type (udt_*).

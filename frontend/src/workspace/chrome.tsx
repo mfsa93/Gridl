@@ -1,5 +1,5 @@
 import { Braces, ChevronDown, ChevronLeft, ChevronRight, Hash, ListTree, Table2, Zap } from "lucide-react";
-import { type ReactNode } from "react";
+import { type CSSProperties, type ReactNode } from "react";
 import { type TableSchema } from "../lib/api";
 import { formatNumber, t } from "../lib/i18n";
 import { pageSizes, type TablePage } from "./model";
@@ -142,22 +142,34 @@ export function ObjectIcon({ kind, size }: { kind: TableSchema["kind"]; size: nu
 }
 
 
+function isSelected(table: TableSchema, selected: TableSchema | null) {
+  return selected?.name === table.name && (selected.schema ?? "") === (table.schema ?? "") && selected?.kind === table.kind;
+}
+
+/** Extra indent, in tree levels, on top of a `depth-*` class. */
+function nestStyle(nest: number): CSSProperties | undefined {
+  return nest ? ({ "--nest": `${nest * 14}px` } as CSSProperties) : undefined;
+}
+
 export function TableLeaf({
   table,
   selected,
   className,
+  nest = 0,
   onOpen,
 }: {
   table: TableSchema;
   selected: TableSchema | null;
   className: string;
+  nest?: number;
   onOpen: (table: TableSchema, pin?: boolean) => void;
 }) {
-  const active = selected?.name === table.name && (selected.schema ?? "") === (table.schema ?? "") && selected?.kind === table.kind;
+  const active = isSelected(table, selected);
   return (
     <button
       type="button"
       className={active ? `tree-item ${className} active` : `tree-item ${className}`}
+      style={nestStyle(nest)}
       onClick={() => onOpen(table)}
       onDoubleClick={(event) => {
         event.preventDefault();
@@ -166,5 +178,53 @@ export function TableLeaf({
     >
       <ObjectIcon kind={table.kind} size={13} /> <span>{table.name}</span>
     </button>
+  );
+}
+
+/**
+ * A partitioned table: its name opens it like any table, and the chevron,
+ * which hangs in the indent so the icon lines up with plain tables, shows its partitions.
+ */
+export function PartitionedLeaf({
+  table,
+  selected,
+  className,
+  nest = 0,
+  open,
+  onToggle,
+  onOpen,
+  children,
+}: {
+  table: TableSchema;
+  selected: TableSchema | null;
+  className: string;
+  nest?: number;
+  open: boolean;
+  onToggle: () => void;
+  onOpen: (table: TableSchema, pin?: boolean) => void;
+  children?: ReactNode;
+}) {
+  const active = isSelected(table, selected);
+  return (
+    <div>
+      <div className={active ? `tree-item schema-row partitioned ${className} active` : `tree-item schema-row partitioned ${className}`} style={nestStyle(nest)}>
+        <button type="button" className="tree-toggle" aria-expanded={open} aria-label={t(open ? "chrome.collapse" : "chrome.expand", { name: table.name })} onClick={onToggle}>
+          {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        </button>
+        <ObjectIcon kind={table.kind} size={13} />
+        <button
+          type="button"
+          className="schema-name"
+          onClick={() => onOpen(table)}
+          onDoubleClick={(event) => {
+            event.preventDefault();
+            onOpen(table, true);
+          }}
+        >
+          <span>{table.name}</span>
+        </button>
+      </div>
+      {open ? children : null}
+    </div>
   );
 }
